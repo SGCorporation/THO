@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Textual Heroes</title>
+<style>
+  :root {
+    --sfondo: #0c0f0a;
+    --pannello: #11150e;
+    --bordo: #2c3a22;
+    --testo: #d8e8c8;
+    --testo-attenuato: #7f9270;
+    --accento: #7ec24d;
+    --accento-scuro: #4b7530;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--sfondo); color: var(--testo);
+    font-family: "Courier New", Consolas, Menlo, monospace;
+  }
+  body { display: flex; flex-direction: column; }
+  header {
+    padding: 10px 16px; border-bottom: 1px solid var(--bordo);
+    display: flex; align-items: baseline; gap: 10px; flex-shrink: 0;
+  }
+  header h1 { font-size: 1rem; margin: 0; letter-spacing: 0.15em; color: var(--accento); }
+  header span { font-size: 0.75rem; color: var(--testo-attenuato); }
+  #schermo {
+    flex: 1; overflow-y: auto; padding: 14px 16px;
+    max-width: 72ch; width: 100%; margin: 0 auto;
+  }
+  .riga-log {
+    white-space: pre-wrap; word-break: break-word;
+    line-height: 1.35; font-size: 0.92rem;
+  }
+  .riga-prompt { color: var(--accento); margin-top: 4px; }
+  #barra-input {
+    flex-shrink: 0; border-top: 1px solid var(--bordo);
+    background: var(--pannello);
+    padding: 10px 16px; max-width: 72ch; width: 100%; margin: 0 auto;
+  }
+  #pulsanti-rapidi {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px;
+  }
+  #pulsanti-rapidi button {
+    background: var(--sfondo); color: var(--accento);
+    border: 1px solid var(--accento-scuro); border-radius: 4px;
+    padding: 5px 10px; font-family: inherit; font-size: 0.85rem; cursor: pointer;
+  }
+  #pulsanti-rapidi button:hover { background: var(--accento-scuro); color: var(--sfondo); }
+  #riga-invio { display: flex; gap: 8px; }
+  #campo-input {
+    flex: 1; background: var(--sfondo); color: var(--testo);
+    border: 1px solid var(--bordo); border-radius: 4px;
+    padding: 9px 10px; font-family: inherit; font-size: 0.95rem;
+  }
+  #campo-input:focus { outline: none; border-color: var(--accento); }
+  #pulsante-invia {
+    background: var(--accento-scuro); color: var(--sfondo); border: none;
+    border-radius: 4px; padding: 9px 16px; font-family: inherit; font-weight: bold;
+    cursor: pointer;
+  }
+  #pulsante-invia:hover { background: var(--accento); }
+  #overlay-caricamento {
+    position: fixed; inset: 0; background: var(--sfondo);
+    display: flex; align-items: center; justify-content: center;
+    flex-direction: column; gap: 14px; z-index: 10;
+  }
+  #overlay-caricamento p { color: var(--testo-attenuato); font-size: 0.9rem; }
+  .spinner {
+    width: 34px; height: 34px; border-radius: 50%;
+    border: 3px solid var(--bordo); border-top-color: var(--accento);
+    animation: giro 0.8s linear infinite;
+  }
+  @keyframes giro { to { transform: rotate(360deg); } }
+  #overlay-errore {
+    max-width: 60ch; color: #e08080; white-space: pre-wrap; display: none;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>TEXTUAL HEROES</h1>
+  <span>versione web (Pyodide) — solo single-player/party locale</span>
+</header>
+
+<div id="schermo"></div>
+
+<div id="barra-input">
+  <div id="pulsanti-rapidi"></div>
+  <div id="riga-invio">
+    <input id="campo-input" type="text" autocomplete="off" placeholder="Scrivi qui e premi Invio..." disabled>
+    <button id="pulsante-invia" disabled>Invia</button>
+  </div>
+</div>
+
+<div id="overlay-caricamento">
+  <div class="spinner"></div>
+  <p id="testo-caricamento">Caricamento di Pyodide...</p>
+  <pre id="overlay-errore"></pre>
+</div>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v314.0.3/full/pyodide.js"></script>
+<script>
+"use strict";
+
+const schermo = document.getElementById("schermo");
+const campoInput = document.getElementById("campo-input");
+const pulsanteInvia = document.getElementById("pulsante-invia");
+const pulsantiRapidi = document.getElementById("pulsanti-rapidi");
+const overlay = document.getElementById("overlay-caricamento");
+const testoCaricamento = document.getElementById("testo-caricamento");
+const overlayErrore = document.getElementById("overlay-errore");
+
+function stampaRiga(testo, classe) {
+  const riga = document.createElement("div");
+  riga.className = "riga-log" + (classe ? " " + classe : "");
+  riga.textContent = testo === undefined || testo === null ? "" : String(testo);
+  schermo.appendChild(riga);
+  schermo.scrollTop = schermo.scrollHeight;
+}
+
+// --- Bridge verso Python (vedi core.interfaccia in motore_gdr): ------------
+// stampa(testo), chiediRiga(prompt, numeroOpzioni), salvaFile(nome, testo),
+// chiediFileTesto(estensione). Nomi e contratto DEVONO combaciare con
+// core/interfaccia.py (_js_window.thoBridge...).
+window.thoBridge = {
+
+  stampa(testo) {
+    stampaRiga(testo);
+  },
+
+  chiediRiga(prompt, numeroOpzioni) {
+    return new Promise((resolve) => {
+      const promptPulito = (prompt || "").trim();
+      // "> " e' il prompt "muto" dei menu (le opzioni sono gia' state stampate da
+      // disegna()/_scrivi_diretto prima di questa chiamata): non lo ripetiamo nel
+      // log. Qualunque altro prompt (chiedi_testo/chiedi_conferma/ordine
+      // personalizzato/premi INVIO) va invece mostrato, perche' e' l'UNICO punto
+      // in cui quel testo viene comunicato al giocatore.
+      if (promptPulito && promptPulito !== ">") {
+        stampaRiga(prompt.replace(/\n+$/,""), "riga-prompt");
+      }
+
+      pulsantiRapidi.innerHTML = "";
+      if (numeroOpzioni && numeroOpzioni > 0) {
+        for (let i = 1; i <= numeroOpzioni; i++) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = String(i);
+          b.addEventListener("click", () => concludi(String(i)));
+          pulsantiRapidi.appendChild(b);
+        }
+      }
+
+      campoInput.disabled = false;
+      pulsanteInvia.disabled = false;
+      campoInput.value = "";
+      campoInput.focus();
+
+      function concludi(valore) {
+        campoInput.removeEventListener("keydown", suInvio);
+        pulsanteInvia.removeEventListener("click", suClicPulsante);
+        pulsantiRapidi.innerHTML = "";
+        campoInput.disabled = true;
+        pulsanteInvia.disabled = true;
+        stampaRiga("> " + valore, "riga-prompt");
+        resolve(valore);
+      }
+      function suInvio(ev) {
+        if (ev.key === "Enter") concludi(campoInput.value);
+      }
+      function suClicPulsante() {
+        concludi(campoInput.value);
+      }
+      campoInput.addEventListener("keydown", suInvio);
+      pulsanteInvia.addEventListener("click", suClicPulsante);
+    });
+  },
+
+  salvaFile(nomeFile, contenutoTesto) {
+    return new Promise((resolve) => {
+      const blob = new Blob([contenutoTesto], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = nomeFile;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      resolve(true);
+    });
+  },
+
+  chiediFileTesto(estensione) {
+    return new Promise((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = estensione || ".json";
+      input.style.display = "none";
+      document.body.appendChild(input);
+      let risolto = false;
+
+      function pulisci() {
+        if (input.parentNode) document.body.removeChild(input);
+      }
+      input.addEventListener("change", () => {
+        const file = input.files && input.files[0];
+        pulisci();
+        if (risolto) return;
+        risolto = true;
+        if (!file) { resolve(null); return; }
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => resolve(null);
+        reader.readAsText(file);
+      });
+      // 'cancel' non e' supportato ovunque: se non arriva, semplicemente il
+      // selettore resta aperto finche' il giocatore non sceglie un file o lo
+      // chiude, esattamente come un normale dialogo nativo del sistema operativo.
+      input.addEventListener("cancel", () => {
+        if (risolto) return;
+        risolto = true;
+        pulisci();
+        resolve(null);
+      });
+      input.click();
+    });
+  },
+};
+
+// --- Avvio: carica Pyodide, monta il motore, esegue main._avvio_gioco() ----
+async function avvia() {
+  try {
+    testoCaricamento.textContent = "Caricamento di Pyodide...";
+    const pyodide = await loadPyodide();
+
+    pyodide.setStdout({ batched: (s) => stampaRiga(s) });
+    pyodide.setStderr({ batched: (s) => stampaRiga(s) });
+
+    testoCaricamento.textContent = "Scaricamento del motore di gioco...";
+    const risposta = await fetch("motore_gdr.zip");
+    if (!risposta.ok) {
+      throw new Error("Impossibile scaricare motore_gdr.zip (" + risposta.status + ")");
+    }
+    const buffer = await risposta.arrayBuffer();
+
+    testoCaricamento.textContent = "Installazione dei file di gioco...";
+    await pyodide.unpackArchive(buffer, "zip", { extractDir: "/" });
+
+    testoCaricamento.textContent = "Avvio di Textual Heroes...";
+    overlay.style.display = "none";
+
+    await pyodide.runPythonAsync(`
+import sys
+sys.path.insert(0, "/motore_gdr")
+import main
+await main._avvio_gioco()
+`);
+
+    campoInput.disabled = true;
+    pulsanteInvia.disabled = true;
+  } catch (errore) {
+    console.error(errore);
+    testoCaricamento.textContent = "Si e' verificato un errore durante l'avvio.";
+    overlayErrore.style.display = "block";
+    overlayErrore.textContent = String(errore && errore.message ? errore.message : errore);
+    overlay.style.display = "flex";
+  }
+}
+
+avvia();
+</script>
+</body>
+</html>
